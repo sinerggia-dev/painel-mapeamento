@@ -471,7 +471,7 @@ $('modal').addEventListener('click', e => { if (e.target.id==='modal' || e.targe
 document.addEventListener('keydown', e => { if (e.key==='Escape') fecharModal(); });
 
 // ═════════ AREA ADMIN ═════════
-let TODAS_EMPRESAS = [], FILTROS = null, OPCOES = null, PERFIS_ADMIN = [], ACESSOS = [];
+let TODAS_EMPRESAS = [], FILTROS = null, OPCOES = null, PERFIS_ADMIN = [], ACESSOS = [], TEM_APROVAR = false;
 $('btn-admin').addEventListener('click', abrirAdmin);
 // voltar do Admin: mostra o painel que ja estava aberto, no mesmo lugar (so recarrega se houver versao nova)
 $('btn-voltar').addEventListener('click', voltarDoAdmin);
@@ -515,6 +515,7 @@ async function carregarAdmin(){
   FILTROS = f.error ? null : f.data;   // null = falta rodar o comando SQL dos filtros
   const acessosDe = id => new Set(a.data.filter(x=>x.usuario===id).map(x=>x.empresa));
   ACESSOS = a.data;
+  TEM_APROVAR = !ACESSOS.length || ('pode_aprovar' in ACESSOS[0]);
   $('aba-usuarios').innerHTML = `<table class="tabela"><thead><tr><th>Usuário</th><th>Perfil</th><th>Situação</th><th>Empresas que pode ver</th><th></th></tr></thead><tbody>
     ${p.data.map(u => { const acs=acessosDe(u.id); const eu=u.id===PERFIL.id; return `<tr data-id="${u.id}">
       <td><b style="color:var(--white)">${esc(u.nome)}</b>${eu?' <span class="tag vis">você</span>':''}<div style="font-size:12px;color:var(--muted)">${esc(u.email)}</div></td>
@@ -530,7 +531,8 @@ async function carregarAdmin(){
         <button class="btn btn-zap mini" data-acao="zap" type="button" title="Gera uma senha nova (com confirmação) e envia o acesso pelo WhatsApp">📲 WhatsApp</button>
       </div></td></tr>`; }).join('')}
   </tbody></table>
-  <p class="sub" style="margin-top:10px">Marque ou desmarque as empresas: a mudança vale na hora. No botão 👁 ao lado de cada empresa você escolhe o que a pessoa vê dentro do painel (todos, ou só alguns setores, cargos ou funcionários). No ✔ você libera a pessoa para aprovar ou reprovar, no painel, as atividades de quem ela vê.</p>`;
+  <p class="sub" style="margin-top:10px">Marque ou desmarque as empresas: a mudança vale na hora. No botão 👁 ao lado de cada empresa você escolhe o que a pessoa vê dentro do painel (todos, ou só alguns setores, cargos ou funcionários). No ✔ você libera a pessoa para aprovar ou reprovar, no painel, as atividades de quem ela vê.</p>
+  ${TEM_APROVAR ? '' : '<div class="msg erro" style="margin-top:10px">O botão ✔ (aprovar no painel) aparece depois que o comando SQL da aprovação for rodado no Supabase (supabase/2026-12-15_aprovacoes.sql).</div>'}`;
   renderEmpresas();
 }
 // marcar/desmarcar empresa
@@ -823,6 +825,7 @@ $('btn-novo').addEventListener('click', () => {
       </div>
       <label>Empresas que pode ver</label>
       <div class="chips" id="nv-empresas">${TODAS_EMPRESAS.filter(e=>e.ativo).map(e=>`<label class="chip"><input type="checkbox" value="${esc(e.slug)}">${esc(e.nome)}</label>`).join('')}</div>
+      ${TEM_APROVAR ? `<label class="chip" style="margin-top:10px;display:inline-flex"><input type="checkbox" id="nv-aprova">✔ Pode aprovar e reprovar atividades no painel (nas empresas marcadas)</label>` : ''}
       <div style="display:flex;gap:8px;margin-top:18px"><button class="btn btn-sec" type="button" data-fechar>Cancelar</button><button class="btn btn-pri" style="margin:0" type="submit">Cadastrar</button></div>
       <div id="nv-msg"></div>
     </form>`);
@@ -841,7 +844,8 @@ $('btn-novo').addEventListener('click', () => {
       if (!uid || (data.user.identities && data.user.identities.length === 0)) throw new Error('User already registered');
       let r = await sb.from('perfis').insert({ id: uid, nome, email, papel });
       if (r.error) throw r.error;
-      if (empresas.length) { r = await sb.from('acessos').insert(empresas.map(e => ({ usuario: uid, empresa: e }))); if (r.error) throw r.error; }
+      const aprova = !!($('nv-aprova') && $('nv-aprova').checked);
+      if (empresas.length) { r = await sb.from('acessos').insert(empresas.map(e => (aprova ? { usuario: uid, empresa: e, pode_aprovar: true } : { usuario: uid, empresa: e }))); if (r.error) throw r.error; }
       const senhaIni = $('nv-senha').value;
       const nomesEmp = papel === 'admin' ? ['todas (administrador)'] : TODAS_EMPRESAS.filter(e => empresas.includes(e.slug)).map(e => e.nome);
       carregarAdmin();
