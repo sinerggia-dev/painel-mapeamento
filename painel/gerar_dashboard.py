@@ -2696,7 +2696,8 @@ function _aprCelula(a){
   return `<div class="dec-acoes"><button class="dec-btn dec-ok" type="button" onclick="decidir('${esc(a.id)}','aprovada')">✔ Aprovar</button><button class="dec-btn dec-no" type="button" onclick="decidir('${esc(a.id)}','reprovada')">✖ Reprovar</button></div>`;
 }
 function _aprListaAtual(){
-  let itens=_filtrarAprovacoes();
+  // em ordem de pessoa: o aprovador le as atividades de cada colaborador em sequencia
+  let itens=_filtrarAprovacoes().slice().sort((a,b)=>String(a.funcionario||'').localeCompare(String(b.funcionario||''),'pt'));
   const so=document.getElementById('dec-so-pend');
   if(so && so.checked) itens=itens.filter(a=>a.gestor_pend && !window._decPainel.decisoes[a.id]);
   return itens;

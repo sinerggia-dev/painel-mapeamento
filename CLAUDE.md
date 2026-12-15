@@ -45,7 +45,7 @@ no Supabase. Não commitar `dados/`, xlsx, html gerados, nem nada com nomes de p
 | `.github/workflows/atualizar-painel.yml` | Robô dos painéis (ver fluxo acima). |
 | `.github/workflows/atualizar-usuarios.yml` | Robô da lista de cadastrados. |
 | `supabase/2026-11-23_filtros.sql` | Filtro do que cada usuário vê dentro do painel (tabelas `filtros` e `paineis_gerados`, função `pode_ler_painel`, regra do Storage). |
-| `supabase/2026-12-15_aprovacoes.sql` | Aprovação do gestor pelo painel (temporária): `acessos.pode_aprovar`, `atividades_ref`, `decisoes_painel`, funções `pode_ver_atividade`/`pode_decidir`. |
+| `supabase/2026-12-15_aprovacoes.sql` | Aprovação do gestor pelo painel (temporária): `perfis.aprovador`, `atividades_ref`, `decisoes_painel`, funções `pode_ver_atividade`/`pode_decidir`. |
 | `supabase/estrutura.sql` | Estrutura do banco (tabelas, regras, funções). Já foi rodada; serve de referência. Mudança no banco = SQL novo que o **usuário** roda no SQL Editor do Supabase. |
 
 ## Detalhes importantes
@@ -69,8 +69,9 @@ no Supabase. Não commitar `dados/`, xlsx, html gerados, nem nada com nomes de p
   As opções (setores, cargos, nomes) ficam em `paineis/_privado/opcoes.json` (só admin lê).
   O log do Actions é público: não imprimir nomes nem filtros.
 - **Aprovação do gestor pelo painel (temporária)**: no mapeia o gestor só aprova quem é do
-  mesmo setor; quem cuida de vários setores trava. No Admin, botão "✔ Aprova" por usuário e
-  empresa; no painel, aba Aprovações, botões Aprovar/Reprovar (motivo obrigatório) e aprovar em
+  mesmo setor; quem cuida de vários setores trava. No Admin, botão "Tornar aprovador" por
+  usuário (vale para tudo que ele vê: empresas marcadas + filtro 👁); no painel, aba Aprovações
+  (em ordem de pessoa), botões Aprovar/Reprovar (motivo obrigatório) e aprovar em
   lote, só nas atividades com gestor "Aguardando". A decisão fica SÓ no portal (`decisoes_painel`;
   o mapeia continua pendente e o consultor continua travado lá): o Admin tem a aba "Decisões do
   painel" com download para lançar no mapeia. O banco confere permissão e filtro 👁 usando

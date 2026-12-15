@@ -6,13 +6,13 @@
 -- cuida de varios setores fica travado. No painel ele aprova/reprova e a decisao fica gravada
 -- AQUI (o mapeia continua "Aguardando gestor" ate alguem lancar la; a lista sai no Admin).
 --
---  * acessos.pode_aprovar: o admin liga por usuario e empresa (botao "Aprova" no Admin)
+--  * perfis.aprovador: o admin marca o usuario como Aprovador (botao no Admin)
 --  * atividades_ref: setor/cargo/funcionario de cada atividade (o robo grava a cada rodada)
 --  * decisoes_painel: uma decisao por atividade (aprovada/reprovada, motivo, quem, quando)
---  * so decide quem tem pode_aprovar na empresa E ve aquela pessoa (filtro do botao 👁)
+--  * so decide quem e Aprovador (ou admin) E ve aquela pessoa (acesso a empresa + filtro do botao 👁)
 -- ════════════════════════════════════════════════════════════════════════
 
-alter table public.acessos add column if not exists pode_aprovar boolean not null default false;
+alter table public.perfis add column if not exists aprovador boolean not null default false;
 
 create table if not exists public.atividades_ref (
   id            text primary key,
@@ -61,13 +61,12 @@ language sql stable security definer set search_path = public as $$
                                or public._chave(r.funcionario) in (select public._chave(x) from unnest(f.funcionarios) x)))));
 $$;
 
--- ... e pode decidir? (ve a atividade + tem "Aprova" ligado naquela empresa, ou e admin)
+-- ... e pode decidir? (ve a atividade + e Aprovador, ou e admin)
 create or replace function public.pode_decidir(p_id text) returns boolean
 language sql stable security definer set search_path = public as $$
   select public.pode_ver_atividade(p_id)
      and (public.eh_admin()
-          or exists (select 1 from atividades_ref r join acessos a on a.empresa = r.empresa
-                      where r.id = p_id and a.usuario = auth.uid() and a.pode_aprovar));
+          or exists (select 1 from perfis where id = auth.uid() and ativo and aprovador));
 $$;
 
 revoke all on function public.pode_ver_atividade(text) from public, anon;
