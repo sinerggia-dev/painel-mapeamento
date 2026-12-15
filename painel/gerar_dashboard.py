@@ -2388,7 +2388,10 @@ function _xlSN(v){ const t=String(v===null||v===undefined?'':v).trim().toLowerCa
 function _xlLinha(a,i,extra){
   extra=extra||{};
   const st=String(a.status||'');
-  const dg=a.decisao_gestor||(st.toLowerCase().indexOf('aguardando gestor')===0?'Aguardando':'');
+  let dg=a.decisao_gestor||(st.toLowerCase().indexOf('aguardando gestor')===0?'Aguardando':'');
+  // decisao tomada no painel (o mapeia continua pendente): marcada como "(painel)"
+  const dp=a.id&&window._decPainel&&window._decPainel.decisoes[a.id];
+  if(dp) dg=(dp.decisao==='aprovada'?'Aprovada (painel)':'Reprovada (painel)')+(dp.motivo?' – '+dp.motivo:'');
   const ed=(a.edicoes===''||a.edicoes===null||a.edicoes===undefined)?0:(isNaN(Number(a.edicoes))?a.edicoes:Number(a.edicoes));
   return [i+1,a.empresa||'GRUPO_NOME_PH',a.setor||extra.setor||'',a.funcionario||extra.nome||'',a.cargo||extra.cargo||'',
     a.nome||'',a.detalhamento||'',a.periodicidade||'',a.como_realiza||'',a.tempo||'',_xlSN(a.horario_fixo),
