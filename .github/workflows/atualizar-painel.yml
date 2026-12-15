@@ -173,6 +173,9 @@ jobs:
             if [ "$code" -ge 300 ]; then echo "::error::$empresa: registro do painel restrito falhou ($code): $(head -c 200 resp.txt)"; falhou=1;
             else echo "::notice::Painel restrito de $empresa guardado"; fi
           done < trabalho/paineis.txt
+          # setor/cargo/funcionario de cada atividade: o banco confere quem pode aprovar o que pelo painel
+          code=$(curl -s -o resp.txt -w "%{http_code}" -X POST "$SUPABASE_URL/rest/v1/atividades_ref?on_conflict=id"             -H "apikey: $SUPABASE_SERVICE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_KEY"             -H "Content-Type: application/json" -H "Prefer: resolution=merge-duplicates,return=minimal"             --data-binary @trabalho/atividades_ref.json)
+          if [ "$code" -ge 300 ]; then echo "::warning::referencia das atividades (aprovacao no painel): $code $(head -c 200 resp.txt)"; fi
           # setores, cargos e nomes de cada grupo, para o Admin montar os filtros (area so de admin)
           code=$(curl -s -o resp.txt -w "%{http_code}" -X POST "$SUPABASE_URL/storage/v1/object/paineis/_privado/opcoes.json"             -H "apikey: $SUPABASE_SERVICE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_KEY"             -H "x-upsert: true" -H "Content-Type: application/json" -H "Cache-Control: no-cache"             --data-binary @trabalho/opcoes.json)
           if [ "$code" -ge 300 ]; then echo "::warning::lista de opcoes dos filtros: $code $(head -c 200 resp.txt)"; fi

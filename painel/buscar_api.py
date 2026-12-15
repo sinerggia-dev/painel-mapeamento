@@ -110,6 +110,7 @@ def _padronizar(a):
                 break
         else:
             out[c] = ""
+    out["_id"] = str(idx.get("id") or "")   # id da atividade no mapeia (aprovacao pelo painel)
     return out
 
 
@@ -180,10 +181,11 @@ def _montar_grupo(trab, g, atv, usuarios, pasta=None):
             [("Resumo", resumo), ("Atividades", linhas), ("Versões & Parecer", versoes)])
 
     cab = ['#', 'Funcionário', 'Cargo', 'Nome', 'Status geral', 'Decisão gestor',
-           'Decisão consultor', 'Criada em', 'Atualizada em']
+           'Decisão consultor', 'Criada em', 'Atualizada em', 'Setor', 'ID']
     apr = [cab] + [[i, a.get("Funcionário", ""), a.get("Cargo", ""), a.get("Nome", ""),
                     a.get("Status", ""), a.get("Decisão gestor", ""), a.get("Decisão consultor", ""),
-                    a.get("Criada em", ""), a.get("Atualizada em", "")] for i, a in enumerate(atv, 1)]
+                    a.get("Criada em", ""), a.get("Atualizada em", ""), a.get("Setor", ""), a.get("_id", "")]
+                   for i, a in enumerate(atv, 1)]
     _salvar(dest / f"Aprovacoes_{arq}_{HOJE}.xlsx", [("Atividades", apr)])
 
     cab_u = ['Nome', 'Cargo', 'Empresa', 'Setor', 'Perfil', 'Status']
@@ -260,13 +262,17 @@ def main():
     else:
         agora, filtros = [g["slug"] for g in GRUPOS], []
 
-    gerados, usadas, paineis, opcoes = [], set(), [], {}
+    gerados, usadas, paineis, opcoes, refs = [], set(), [], {}, []
     for g in GRUPOS:
         a_g = [a for a in atv if _do_grupo(g, a.get("Empresa", ""))]
         u_g = [u for u in usuarios if _do_grupo(g, u.get("empresa", ""))]
         emps = sorted({a.get("Empresa") for a in a_g} | {u.get("empresa") for u in u_g})
         usadas.update(emps)
         opcoes[g["slug"]] = _opcoes(a_g, u_g)
+        # setor/cargo/funcionario de cada atividade: o banco confere quem pode aprovar o que
+        refs += [{"id": a["_id"], "empresa": g["slug"], "setor": str(a.get("Setor") or ""),
+                  "cargo": str(a.get("Cargo") or ""), "funcionario": str(a.get("Funcionário") or ""),
+                  "atividade": str(a.get("Nome") or "")} for a in a_g if a.get("_id")]
         if g["slug"] in agora:
             if not a_g and not u_g:
                 print(f"::warning::Grupo {g['nome']}: nenhuma empresa encontrada para {g['empresas']}")
@@ -289,6 +295,7 @@ def main():
         print(f"::notice::Empresas sem grupo (sem painel): {', '.join(sobra)}")
     (trab / "grupos.txt").write_text(" ".join(gerados), encoding="utf-8")
     (trab / "paineis.txt").write_text("\n".join(paineis) + ("\n" if paineis else ""), encoding="utf-8")
+    (trab / "atividades_ref.json").write_text(json.dumps(refs, ensure_ascii=False), encoding="utf-8")
     (trab / "opcoes.json").write_text(json.dumps(
         {"atualizado_em": datetime.now().strftime("%d/%m/%Y %H:%M"), "grupos": opcoes}, ensure_ascii=False),
         encoding="utf-8")

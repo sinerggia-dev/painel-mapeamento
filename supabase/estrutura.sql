@@ -113,3 +113,6 @@ grant execute on function public.admin_definir_senha(uuid, text) to authenticate
 -- ── 23/11/2026: filtro do que cada usuario ve dentro do painel (setor, cargo, nome) ──
 -- Ver o arquivo supabase/2026-11-23_filtros.sql (tabelas filtros e paineis_gerados,
 -- funcao pode_ler_painel e a nova regra paineis_ler do Storage, que substitui a de cima).
+
+-- ── 15/12/2026: aprovacao do gestor no painel (temporaria) ──
+-- Ver supabase/2026-12-15_aprovacoes.sql (acessos.pode_aprovar, atividades_ref, decisoes_painel).

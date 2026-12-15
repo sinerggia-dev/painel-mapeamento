@@ -414,6 +414,7 @@ def processar_aprovacoes(aprov, rel):
         atv_rel = rel_map.get(func, [])
         tem_relatorio = bool(atv_rel)
 
+        gestor = a.get('Decisão gestor', aprov_por) or ''
         itens.append({
             'funcionario': func,
             'cargo': cargo,
@@ -422,6 +423,10 @@ def processar_aprovacoes(aprov, rel):
             'aprovador': aprov_por,
             'data': data_ap,
             'tem_relatorio': tem_relatorio,
+            'id': a.get('ID', ''),
+            'setor': a.get('Setor', ''),
+            # aguardando o gestor no mapeia: pode ser decidida pelo painel
+            'gestor_pend': (not gestor.strip() or gestor.strip().lower().startswith('aguard')) and status_norm == 'Pendente',
         })
 
     aprovados  = sum(1 for i in itens if i['status'] == 'Aprovado')
@@ -1622,6 +1627,18 @@ HTML = """<!DOCTYPE html>
   </div>
 </div>
 
+<style>
+  .dec-barra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border);font-size:12px;color:var(--subtle)}
+  .dec-so{display:flex;align-items:center;gap:6px;cursor:pointer}
+  .dec-resumo{flex:1;min-width:160px}
+  .dec-btn{border:1px solid var(--border);background:var(--surface2,transparent);color:var(--text);border-radius:8px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;font-family:inherit}
+  .dec-btn:disabled{opacity:.5;cursor:wait}
+  .dec-ok{border-color:rgba(16,185,129,.45);color:#34d399;background:rgba(16,185,129,.1)}
+  .dec-no{border-color:rgba(239,68,68,.45);color:#f87171;background:rgba(239,68,68,.08)}
+  .dec-acoes{display:flex;gap:6px;flex-wrap:wrap}
+  .dec-info{font-size:10px;color:var(--muted);margin-top:3px;line-height:1.35}
+  .dec-link{background:none;border:0;color:var(--muted);text-decoration:underline;cursor:pointer;font-size:10px;padding:0;font-family:inherit}
+</style>
 <!-- APROVAÇÕES -->
 <div id="tab-aprovacoes" class="tab-panel">
   <div class="section-title">Aprovações</div>
@@ -1662,7 +1679,12 @@ HTML = """<!DOCTYPE html>
         <div class="table-title">GRUPO_NOME_PH — Aprovações</div>
         <input class="search-input" placeholder="Filtrar por nome ou atividade…" oninput="filterTable('apr-se-body',this.value)">
       </div>
-      <table><thead><tr><th>Funcionário</th><th>Cargo</th><th>Atividade</th><th>Status</th><th>Aprovador</th><th>Data</th><th>No Relatório</th></tr></thead>
+      <div class="dec-barra" id="dec-barra">
+        <label class="dec-so"><input type="checkbox" id="dec-so-pend" onchange="renderAprovacoes()"> Só as que aguardam o gestor</label>
+        <span class="dec-resumo" id="dec-resumo"></span>
+        <button class="dec-btn dec-ok" id="dec-lote" type="button" style="display:none" onclick="decidirLote()"></button>
+      </div>
+      <table><thead><tr><th>Funcionário</th><th>Cargo</th><th>Atividade</th><th>Status</th><th>Aprovador</th><th>Data</th><th>No Relatório</th><th>Gestor no painel</th></tr></thead>
       <tbody id="apr-se-body"></tbody></table>
     </div>
   </div>
@@ -2657,6 +2679,80 @@ function aprToggle(emp){
   ['al','se','rec'].forEach(e=>{document.getElementById('apr-'+e).style.display=emp===e?'':'none';});
   ['al','se','rec'].forEach(e=>{document.getElementById('apr-toggle-'+e).className='toggle-btn '+e+(emp===e?' active':'');});
 }
+// ── aprovacao do gestor pelo painel (temporaria: grava no portal, nao no mapeia) ──
+window._decPainel={pode:false,decisoes:{},ativo:false};
+function _aprCelula(a){
+  const d=window._decPainel.decisoes[a.id], P=window._decPainel;
+  if(!a.id || !P.ativo) return '<span style="color:var(--muted);font-size:11px">—</span>';
+  if(!a.gestor_pend && !d) return '<span style="color:var(--muted);font-size:11px">decidido no mapeia</span>';
+  if(d){
+    const ok=d.decisao==='aprovada';
+    const quando=(d.decidido_em||'').slice(0,16).replace('T',' ').split(' ').map((x,i)=>i?x:x.split('-').reverse().join('/')).join(' ');
+    return `<span class="status-badge" style="${ok?'background:rgba(16,185,129,.15);color:#34d399;border:1px solid rgba(16,185,129,.3)':'background:rgba(239,68,68,.15);color:#f87171;border:1px solid rgba(239,68,68,.3)'}">${ok?'Aprovada':'Reprovada'} no painel</span>
+      <div class="dec-info">${esc(d.usuario_nome)} · ${esc(quando)}${d.motivo?'<br>Motivo: '+esc(d.motivo):''}</div>
+      ${P.pode?`<button class="dec-link" type="button" onclick="desfazerDecisao('${esc(a.id)}')">desfazer</button>`:''}`;
+  }
+  if(!P.pode) return '<span class="status-badge status-aguardando">Aguardando gestor</span>';
+  return `<div class="dec-acoes"><button class="dec-btn dec-ok" type="button" onclick="decidir('${esc(a.id)}','aprovada')">✔ Aprovar</button><button class="dec-btn dec-no" type="button" onclick="decidir('${esc(a.id)}','reprovada')">✖ Reprovar</button></div>`;
+}
+function _aprListaAtual(){
+  let itens=_filtrarAprovacoes();
+  const so=document.getElementById('dec-so-pend');
+  if(so && so.checked) itens=itens.filter(a=>a.gestor_pend && !window._decPainel.decisoes[a.id]);
+  return itens;
+}
+function renderAprovacoes(){
+  const body=document.getElementById('apr-se-body'); if(!body) return;
+  const itens=_aprListaAtual(), P=window._decPainel;
+  body.innerHTML=itens.map(a=>{const rel=a.tem_relatorio?'<span style="color:#10b981;font-size:11px">Sim</span>':'<span style="color:#ef4444;font-size:11px">Não</span>';
+    return `<tr><td><strong style="font-size:12px">${esc(a.funcionario)}</strong></td><td style="font-size:11px;color:var(--subtle)">${esc(a.cargo)}</td><td>${esc(a.atividade)}</td><td>${apr_status_badge(a.status)}</td><td style="font-size:11px;color:var(--muted)">${esc(a.aprovador)}</td><td style="font-family:'DM Mono',monospace;font-size:11px;color:var(--muted)">${esc(a.data)}</td><td>${rel}</td><td>${_aprCelula(a)}</td></tr>`;}).join('');
+  const barra=document.getElementById('dec-barra'); if(!barra) return;
+  barra.style.display=P.ativo?'':'none';
+  const todas=_filtrarAprovacoes();
+  const pend=todas.filter(a=>a.gestor_pend && !P.decisoes[a.id]).length;
+  const aprov=todas.filter(a=>(P.decisoes[a.id]||{}).decisao==='aprovada').length;
+  const repr=todas.filter(a=>(P.decisoes[a.id]||{}).decisao==='reprovada').length;
+  document.getElementById('dec-resumo').textContent=`Aguardando o gestor: ${pend} · aprovadas no painel: ${aprov} · reprovadas no painel: ${repr}`;
+  const lote=document.getElementById('dec-lote');
+  const alvo=itens.filter(a=>a.gestor_pend && a.id && !P.decisoes[a.id]);
+  lote.style.display=P.pode && alvo.length>1 ? '' : 'none';
+  lote.textContent=`✔ Aprovar as ${alvo.length} pendentes desta lista`;
+}
+async function _carregarDecisoes(){
+  try{
+    if(window.parent===window || typeof window.parent.aprovacaoDoPainel!=='function') return;
+    const r=await window.parent.aprovacaoDoPainel();
+    if(!r) return;
+    window._decPainel={pode:!!r.pode,decisoes:r.decisoes||{},ativo:true};
+    renderAprovacoes();
+  }catch(e){}
+}
+async function _enviarDecisoes(lista){
+  const r=await window.parent.decidirAtividades(lista);
+  if(r && r.erro){ alert('Não foi possível gravar: '+r.erro); return false; }
+  await _carregarDecisoes(); return true;
+}
+async function decidir(id,decisao){
+  let motivo='';
+  if(decisao==='reprovada'){
+    motivo=(prompt('Motivo da reprovação (obrigatório):')||'').trim();
+    if(!motivo) return;
+  }
+  await _enviarDecisoes([{id,decisao,motivo}]);
+}
+async function decidirLote(){
+  const alvo=_aprListaAtual().filter(a=>a.gestor_pend && a.id && !window._decPainel.decisoes[a.id]);
+  if(!alvo.length) return;
+  if(!confirm(`Aprovar ${alvo.length} atividades de uma vez?\n\nSão as que estão na lista agora (respeitando os filtros e a busca de setor/empresa).`)) return;
+  const b=document.getElementById('dec-lote'); b.disabled=true;
+  try{ await _enviarDecisoes(alvo.map(a=>({id:a.id,decisao:'aprovada',motivo:''}))); } finally { b.disabled=false; }
+}
+async function desfazerDecisao(id){
+  if(!confirm('Desfazer esta decisão? A atividade volta para "aguardando o gestor".')) return;
+  const r=await window.parent.desfazerDecisao(id);
+  if(r && r.erro){ alert('Não foi possível desfazer: '+r.erro); return; }
+  await _carregarDecisoes();
+}
 function apr_status_badge(s){
   if(s==='Aprovado') return '<span class="status-badge" style="background:rgba(16,185,129,.15);color:#34d399;border:1px solid rgba(16,185,129,.3)">Aprovado</span>';
   if(s==='Reprovado') return '<span class="status-badge" style="background:rgba(239,68,68,.15);color:#f87171;border:1px solid rgba(239,68,68,.3)">Reprovado</span>';
@@ -3046,7 +3142,7 @@ function populate(){
   const aprRow=a=>{const rel=a.tem_relatorio?'<span style="color:#10b981;font-size:11px">Sim</span>':'<span style="color:#ef4444;font-size:11px">Não</span>';return `<tr><td><strong style="font-size:12px">${a.funcionario}</strong></td><td style="font-size:11px;color:var(--subtle)">${a.cargo}</td><td>${a.atividade}</td><td>${apr_status_badge(a.status)}</td><td style="font-size:11px;color:var(--muted)">${a.aprovador}</td><td style="font-family:'DM Mono',monospace;font-size:11px;color:var(--muted)">${a.data}</td><td>${rel}</td></tr>`;};
   if(DATA.aprovacoes){
     if(DATA.aprovacoes.alagoas) setHtml('apr-al-body',DATA.aprovacoes.alagoas.itens.map(aprRow));
-    if(DATA.aprovacoes.sergipe) setHtml('apr-se-body',_filtrarAprovacoes().map(aprRow));
+    if(DATA.aprovacoes.sergipe) renderAprovacoes();
     if(DATA.aprovacoes.recife)  setHtml('apr-rec-body',DATA.aprovacoes.recife.itens.map(aprRow));
   }
 }
@@ -3101,6 +3197,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   _atualizarInfoFiltro();
   calcularPrazo();
   setInterval(calcularPrazo, 1000);
+  _carregarDecisoes();
   try{ const aba=sessionStorage.getItem('painel_aba'); const b=aba&&document.querySelector(`.nav-btn[onclick*="'${aba}'"]`); if(b) showTab(aba,b); }catch(e){}
   const _recarregar=()=>{
     const ocupado=document.getElementById('modal-atividades').style.display==='flex'

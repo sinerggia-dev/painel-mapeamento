@@ -122,6 +122,7 @@
   .emp-acesso{display:inline-flex;align-items:center;gap:2px}
   .ver-btn{background:none;border:1px solid var(--border);color:var(--muted);border-radius:99px;padding:3px 8px;font-size:11px;cursor:pointer;white-space:nowrap}
   .ver-btn:hover{color:var(--white);border-color:var(--acc)}
+  .ver-btn.aprova{color:#6ee7b7;border-color:rgba(16,185,129,.55);background:rgba(16,185,129,.1)}
   .ver-btn.restrito{color:#fcd34d;border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.1)}
   .f-modo{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 6px}
   .f-modo label{display:flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:10px;padding:8px 12px;cursor:pointer;font-size:13px;margin:0;color:var(--text)}
@@ -223,9 +224,11 @@
     <div class="abas">
       <button class="aba ativa" data-aba="usuarios" type="button">Usuários e acessos</button>
       <button class="aba" data-aba="empresas" type="button">Empresas</button>
+      <button class="aba" data-aba="decisoes" type="button">Decisões do painel</button>
     </div>
     <div id="aba-usuarios"></div>
     <div id="aba-empresas" class="oculto"></div>
+    <div id="aba-decisoes" class="oculto"></div>
   </div>
 </div>
 
@@ -393,6 +396,48 @@ window.atualizacaoDoPainel = () => {
 };
 // o painel chama isto no lugar de location.reload() quando esta dentro do portal
 window.recarregarPainel = () => carregarPainel(true);
+// ── aprovacao do gestor pelo painel (temporaria: fica no portal, o mapeia continua pendente) ──
+// le tudo, de 1000 em 1000 (limite do Supabase por consulta)
+async function lerTudo(montar){
+  const tudo = [];
+  for (let de = 0; ; de += 1000) {
+    const { data, error } = await montar().range(de, de + 999);
+    if (error) return { error };
+    tudo.push(...(data || []));
+    if (!data || data.length < 1000) return { data: tudo };
+  }
+}
+window.aprovacaoDoPainel = async () => {
+  const slug = $('sel-empresa').value; if (!slug || !PERFIL) return null;
+  const r = await lerTudo(() => sb.from('decisoes_painel').select('atividade_id,decisao,motivo,usuario_nome,decidido_em').eq('empresa', slug));
+  if (r.error) return null;   // tabela ainda nao existe: o painel esconde a funcao
+  let pode = PERFIL.papel === 'admin';
+  if (!pode) {
+    const { data } = await sb.from('acessos').select('*').eq('usuario', PERFIL.id).eq('empresa', slug).maybeSingle();
+    pode = !!(data && data.pode_aprovar);
+  }
+  const decisoes = {};
+  r.data.forEach(d => { decisoes[d.atividade_id] = d; });
+  return { pode, decisoes };
+};
+window.decidirAtividades = async lista => {
+  const slug = $('sel-empresa').value;
+  const linhas = lista.map(x => ({ atividade_id: String(x.id), empresa: slug, decisao: x.decisao, motivo: x.motivo || '' }));
+  for (let i = 0; i < linhas.length; i += 500) {
+    const { error } = await sb.from('decisoes_painel').upsert(linhas.slice(i, i + 500), { onConflict: 'atividade_id' });
+    if (error) return { erro: /row-level security|violates/i.test(error.message || '')
+      ? 'você não tem permissão para decidir alguma dessas atividades, ou a atividade é nova e ainda não chegou ao banco (tente de novo em 10 minutos).'
+      : traduzErro(error) };
+  }
+  toast(linhas.length === 1 ? 'Decisão gravada no painel.' : `${linhas.length} decisões gravadas no painel.`);
+  return {};
+};
+window.desfazerDecisao = async id => {
+  const { error } = await sb.from('decisoes_painel').delete().eq('atividade_id', String(id));
+  if (error) return { erro: traduzErro(error) };
+  toast('Decisão desfeita.');
+  return {};
+};
 function mostrarPainel(){
   $('area-admin').classList.add('oculto'); $('palco').classList.remove('oculto');
   carregarPainel();
@@ -426,7 +471,7 @@ $('modal').addEventListener('click', e => { if (e.target.id==='modal' || e.targe
 document.addEventListener('keydown', e => { if (e.key==='Escape') fecharModal(); });
 
 // ═════════ AREA ADMIN ═════════
-let TODAS_EMPRESAS = [], FILTROS = null, OPCOES = null, PERFIS_ADMIN = [];
+let TODAS_EMPRESAS = [], FILTROS = null, OPCOES = null, PERFIS_ADMIN = [], ACESSOS = [];
 $('btn-admin').addEventListener('click', abrirAdmin);
 // voltar do Admin: mostra o painel que ja estava aberto, no mesmo lugar (so recarrega se houver versao nova)
 $('btn-voltar').addEventListener('click', voltarDoAdmin);
@@ -450,6 +495,8 @@ document.querySelectorAll('.aba').forEach(a => a.addEventListener('click', () =>
   document.querySelectorAll('.aba').forEach(x => x.classList.toggle('ativa', x===a));
   $('aba-usuarios').classList.toggle('oculto', a.dataset.aba!=='usuarios');
   $('aba-empresas').classList.toggle('oculto', a.dataset.aba!=='empresas');
+  $('aba-decisoes').classList.toggle('oculto', a.dataset.aba!=='decisoes');
+  if (a.dataset.aba === 'decisoes') carregarDecisoes();
 }));
 async function abrirAdmin(){
   $('palco').classList.add('oculto'); $('area-admin').classList.remove('oculto');
@@ -459,7 +506,7 @@ async function carregarAdmin(){
   $('aba-usuarios').innerHTML = '<div class="aviso-centro" style="position:static"><div class="gira"></div></div>';
   const [p, a, e, f] = await Promise.all([
     sb.from('perfis').select('id,nome,email,papel,ativo,criado_em').order('nome'),
-    sb.from('acessos').select('usuario,empresa'),
+    sb.from('acessos').select('*'),   // '*' = inclui pode_aprovar quando a coluna existir
     sb.from('empresas').select('*').order('nome'),
     sb.from('filtros').select('usuario,empresa,setores,cargos,funcionarios'),
   ]);
@@ -467,13 +514,14 @@ async function carregarAdmin(){
   TODAS_EMPRESAS = e.data; PERFIS_ADMIN = p.data;
   FILTROS = f.error ? null : f.data;   // null = falta rodar o comando SQL dos filtros
   const acessosDe = id => new Set(a.data.filter(x=>x.usuario===id).map(x=>x.empresa));
+  ACESSOS = a.data;
   $('aba-usuarios').innerHTML = `<table class="tabela"><thead><tr><th>Usuário</th><th>Perfil</th><th>Situação</th><th>Empresas que pode ver</th><th></th></tr></thead><tbody>
     ${p.data.map(u => { const acs=acessosDe(u.id); const eu=u.id===PERFIL.id; return `<tr data-id="${u.id}">
       <td><b style="color:var(--white)">${esc(u.nome)}</b>${eu?' <span class="tag vis">você</span>':''}<div style="font-size:12px;color:var(--muted)">${esc(u.email)}</div></td>
       <td><span class="tag ${u.papel==='admin'?'adm':'vis'}">${u.papel==='admin'?'Administrador':'Visualizador'}</span></td>
       <td><span class="tag ${u.ativo?'on':'off'}">${u.ativo?'Ativo':'Bloqueado'}</span></td>
       <td>${u.papel==='admin' ? '<span style="color:var(--muted);font-size:12px">Todas (administrador)</span>' :
-        `<div class="chips">${TODAS_EMPRESAS.map(em=>`<span class="emp-acesso"><label class="chip ${acs.has(em.slug)?'marcado':''}"><input type="checkbox" data-acesso="${u.id}" value="${esc(em.slug)}" ${acs.has(em.slug)?'checked':''}>${esc(em.nome)}</label>${acs.has(em.slug)?botaoVer(u.id, em.slug):''}</span>`).join('')}</div>`}</td>
+        `<div class="chips">${TODAS_EMPRESAS.map(em=>`<span class="emp-acesso"><label class="chip ${acs.has(em.slug)?'marcado':''}"><input type="checkbox" data-acesso="${u.id}" value="${esc(em.slug)}" ${acs.has(em.slug)?'checked':''}>${esc(em.nome)}</label>${acs.has(em.slug)?botaoVer(u.id, em.slug)+botaoAprova(u.id, em.slug):''}</span>`).join('')}</div>`}</td>
       <td><div class="acoes">
         <button class="btn btn-sec mini" data-acao="papel" type="button" ${eu?'disabled title="Você não pode tirar seu próprio acesso de administrador"':''}>${u.papel==='admin'?'Tornar visualizador':'Tornar admin'}</button>
         <button class="btn btn-sec mini" data-acao="ativo" type="button" ${eu?'disabled':''}>${u.ativo?'Bloquear':'Reativar'}</button>
@@ -482,7 +530,7 @@ async function carregarAdmin(){
         <button class="btn btn-zap mini" data-acao="zap" type="button" title="Gera uma senha nova (com confirmação) e envia o acesso pelo WhatsApp">📲 WhatsApp</button>
       </div></td></tr>`; }).join('')}
   </tbody></table>
-  <p class="sub" style="margin-top:10px">Marque ou desmarque as empresas: a mudança vale na hora. No botão 👁 ao lado de cada empresa você escolhe o que a pessoa vê dentro do painel (todos, ou só alguns setores, cargos ou funcionários).</p>`;
+  <p class="sub" style="margin-top:10px">Marque ou desmarque as empresas: a mudança vale na hora. No botão 👁 ao lado de cada empresa você escolhe o que a pessoa vê dentro do painel (todos, ou só alguns setores, cargos ou funcionários). No ✔ você libera a pessoa para aprovar ou reprovar, no painel, as atividades de quem ela vê.</p>`;
   renderEmpresas();
 }
 // marcar/desmarcar empresa
@@ -592,9 +640,61 @@ async function abrirFiltro(uid, slug){
     carregarAdmin();
   });
 }
+// ── "Aprova": a pessoa pode aprovar/reprovar atividades no painel desta empresa ──
+function botaoAprova(uid, slug){
+  const ac = ACESSOS.find(x => x.usuario === uid && x.empresa === slug);
+  if (!ac || !('pode_aprovar' in ac)) return '';   // coluna ainda nao criada no banco
+  return `<button class="ver-btn ${ac.pode_aprovar?'aprova':''}" type="button" data-aprova="${esc(uid)}" data-emp="${esc(slug)}" title="Pode aprovar ou reprovar atividades no painel desta empresa (das pessoas que ele vê)">${ac.pode_aprovar?'✔ Aprova':'✔ Não aprova'}</button>`;
+}
+async function alternarAprova(uid, slug){
+  const ac = ACESSOS.find(x => x.usuario === uid && x.empresa === slug); if (!ac) return;
+  const u = PERFIS_ADMIN.find(x => x.id === uid), em = TODAS_EMPRESAS.find(x => x.slug === slug);
+  if (!ac.pode_aprovar && !confirm(`${u ? u.nome : 'Esta pessoa'} poderá aprovar e reprovar, no painel, as atividades de ${em ? em.nome : slug} que ela vê. Confirmar?`)) return;
+  const { error } = await sb.from('acessos').update({ pode_aprovar: !ac.pode_aprovar }).eq('usuario', uid).eq('empresa', slug);
+  if (error) return toast('Erro: ' + traduzErro(error));
+  toast(!ac.pode_aprovar ? 'Agora pode aprovar no painel.' : 'Não aprova mais no painel.');
+  carregarAdmin();
+}
+// ── aba "Decisoes do painel": o que foi aprovado/reprovado no painel, para lancar no mapeia ──
+let DECISOES = [];
+async function carregarDecisoes(){
+  const box = $('aba-decisoes');
+  box.innerHTML = '<div class="aviso-centro" style="position:static"><div class="gira"></div></div>';
+  const [d, r] = await Promise.all([
+    lerTudo(() => sb.from('decisoes_painel').select('*').order('decidido_em', { ascending: false })),
+    lerTudo(() => sb.from('atividades_ref').select('id,empresa,setor,cargo,funcionario,atividade')),
+  ]);
+  if (d.error) { box.innerHTML = '<div class="msg erro">Falta rodar o comando SQL da aprovação no painel (supabase/2026-12-15_aprovacoes.sql).</div>'; return; }
+  const ref = {}; (r.data || []).forEach(x => { ref[x.id] = x; });
+  const nomeEmp = s => (TODAS_EMPRESAS.find(e => e.slug === s) || {}).nome || s;
+  const quando = t => t ? new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+  DECISOES = d.data.map(x => { const a = ref[x.atividade_id] || {}; return {
+    empresa: nomeEmp(x.empresa), funcionario: a.funcionario || '', setor: a.setor || '', cargo: a.cargo || '',
+    atividade: a.atividade || '', id: x.atividade_id, decisao: x.decisao === 'aprovada' ? 'Aprovada' : 'Reprovada',
+    motivo: x.motivo || '', por: x.usuario_nome || '', quando: quando(x.decidido_em) }; });
+  box.innerHTML = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+      <p class="sub" style="flex:1;min-width:240px;margin:0">Decisões tomadas no painel (o mapeia continua "Aguardando gestor"). Baixe a lista para lançar no mapeia. Total: <b style="color:var(--white)">${DECISOES.length}</b></p>
+      <button class="btn btn-sec mini" type="button" id="dec-baixar" ${DECISOES.length?'':'disabled'}>⬇ Baixar lista (Excel)</button>
+    </div>
+    ${DECISOES.length ? `<table class="tabela"><thead><tr><th>Empresa</th><th>Funcionário</th><th>Setor</th><th>Atividade</th><th>Decisão</th><th>Motivo</th><th>Por</th><th>Quando</th></tr></thead><tbody>
+      ${DECISOES.map(x => `<tr><td>${esc(x.empresa)}</td><td><b style="color:var(--white)">${esc(x.funcionario)}</b><div style="font-size:11px;color:var(--muted)">${esc(x.cargo)}</div></td><td>${esc(x.setor)}</td><td>${esc(x.atividade)}</td>
+        <td><span class="tag ${x.decisao==='Aprovada'?'on':'off'}">${x.decisao}</span></td><td style="font-size:12px">${esc(x.motivo)}</td><td style="font-size:12px">${esc(x.por)}</td><td style="font-size:12px;white-space:nowrap">${esc(x.quando)}</td></tr>`).join('')}
+    </tbody></table>` : '<p class="sub">Nenhuma decisão tomada no painel ainda.</p>'}`;
+  const b = $('dec-baixar'); if (b) b.addEventListener('click', baixarDecisoes);
+}
+function baixarDecisoes(){
+  const cab = ['Empresa','Funcionário','Setor','Cargo','Atividade','ID da atividade (mapeia)','Decisão do gestor','Motivo','Decidido por','Quando'];
+  const linhas = DECISOES.map(x => [x.empresa, x.funcionario, x.setor, x.cargo, x.atividade, x.id, x.decisao, x.motivo, x.por, x.quando]);
+  const csv = [cab, ...linhas].map(l => l.map(c => '"' + String(c ?? '').replace(/"/g, '""') + '"').join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `Decisoes do painel - ${new Date().toLocaleDateString('pt-BR').replace(/\//g, '-')}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+}
 // botoes de cada usuario
 $('aba-usuarios').addEventListener('click', async ev => {
   const v = ev.target.closest('button[data-ver]'); if (v) return abrirFiltro(v.dataset.ver, v.dataset.emp);
+  const ap = ev.target.closest('button[data-aprova]'); if (ap) return alternarAprova(ap.dataset.aprova, ap.dataset.emp);
   const b = ev.target.closest('button[data-acao]'); if (!b) return;
   const tr = b.closest('tr'), id = tr.dataset.id;
   const { data: u } = await sb.from('perfis').select('*').eq('id', id).single();
