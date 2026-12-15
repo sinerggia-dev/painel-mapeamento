@@ -263,6 +263,7 @@ def processar(rel, usr, empresa):
                 'edicoes': _txt(r.get('Edições do consultor', '')),
                 'parecer': _txt(r.get('Parecer do consultor', '')),
                 'atualizada_em': _txt(r.get('Atualizada em', '')),
+                'id': _txt(r.get('ID', '')),
             })
 
     # Pendentes = total cadastrados - cadastrados que enviaram (garante consistência nos cartões)
@@ -830,6 +831,9 @@ HTML = """<!DOCTYPE html>
   .va-dec{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
   .va-dec span:not(.dec-badge){margin-left:2px}
   .va-dec .dec-badge{text-transform:none;letter-spacing:0}
+  .va-aprova{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(124,58,237,.08);border:1px solid rgba(124,58,237,.25)}
+  .va-aprova-rot{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+  .va-aprova .dec-info{flex-basis:100%}
   .status-badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:3px 9px;border-radius:20px}
   .status-parcial{background:rgba(245,158,11,.15);color:#fbbf24;border:1px solid rgba(245,158,11,.3)}
   .status-aguardando{background:rgba(148,163,184,.1);color:var(--subtle);border:1px solid var(--border)}
@@ -2719,13 +2723,26 @@ function renderAprovacoes(){
   lote.style.display=P.pode && alvo.length>1 ? '' : 'none';
   lote.textContent=`✔ Aprovar as ${alvo.length} pendentes desta lista`;
 }
+// botoes Aprovar/Reprovar dentro da tela da pessoa (mesma regra da aba Aprovacoes)
+function _vaAtualizarDec(){
+  const P=window._decPainel, caixas=document.querySelectorAll('#va-lista .va-aprova');
+  if(!caixas.length) return;
+  const raw=(DATA.aprovacoes&&DATA.aprovacoes.sergipe&&DATA.aprovacoes.sergipe.itens)||[];
+  const porId={}; raw.forEach(a=>{ if(a.id) porId[a.id]=a; });
+  caixas.forEach(c=>{
+    const a=porId[c.dataset.id];
+    const mostra=P.ativo && a && (a.gestor_pend || P.decisoes[a.id]);
+    c.innerHTML=mostra?'<span class="va-aprova-rot">No painel</span>'+_aprCelula(a):'';
+    c.style.display=mostra?'':'none';
+  });
+}
 async function _carregarDecisoes(){
   try{
     if(window.parent===window || typeof window.parent.aprovacaoDoPainel!=='function') return;
     const r=await window.parent.aprovacaoDoPainel();
     if(!r) return;
     window._decPainel={pode:!!r.pode,decisoes:r.decisoes||{},ativo:true};
-    renderAprovacoes();
+    renderAprovacoes(); _vaAtualizarDec();
   }catch(e){}
 }
 async function _enviarDecisoes(lista){
@@ -2956,10 +2973,12 @@ function verAtividades(nome){
   document.getElementById('va-lista').innerHTML=lista.length?lista.map((a,i)=>{return `<div class="va-item">
       <div class="va-topo"><strong>${i+1}. ${esc(a.nome)}</strong>${status_badge(a.status||'')}</div>
       <div class="va-dec"><span>Gestor</span>${_badgeDec(_tipoDecisao(a.decisao_gestor))}<span>Consultor</span>${_badgeDec(_tipoDecisao(a.decisao_consultor))}</div>
+      ${a.id?`<div class="va-aprova" data-id="${esc(a.id)}"></div>`:''}
       <div class="va-meta">${[a.periodicidade,a.como_realiza,a.tempo?('⏱ '+a.tempo):'',_dataHora(a.criada_em)?('enviada em '+_dataHora(a.criada_em)):''].filter(Boolean).map(esc).join(' · ')}</div>
       ${a.detalhamento?`<div class="va-det">${esc(a.detalhamento)}</div>`:''}
       ${campo('Pontos críticos',a.pontos_criticos)}${campo('Sugestões de melhoria',a.sugestoes)}
     </div>`;}).join(''):'<div class="va-vazio">Nenhuma atividade no filtro atual.</div>';
+  _vaAtualizarDec();
   const m=document.getElementById('modal-atividades'); m.style.display='flex'; document.body.style.overflow='hidden';
   m.querySelector('.va-fechar').focus();
 }

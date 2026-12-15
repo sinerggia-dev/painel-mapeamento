@@ -154,9 +154,9 @@ def _montar_grupo(trab, g, atv, usuarios, pasta=None):
          "logo_fundo": g.get("logo_fundo", "")},
         ensure_ascii=False), encoding="utf-8")
 
-    linhas = [COLS_REL]
+    linhas = [COLS_REL + ["ID"]]   # ID no fim: so para os botoes de aprovar no painel
     for i, a in enumerate(atv, 1):
-        linhas.append([i] + [a.get(c, "") if a.get(c) is not None else "" for c in COLS_REL[1:]])
+        linhas.append([i] + [a.get(c, "") if a.get(c) is not None else "" for c in COLS_REL[1:]] + [a.get("_id", "")])
     st = [str(a.get("Status", "")) for a in atv]
     resumo = [
         ["Relatório de Atividades", None],
