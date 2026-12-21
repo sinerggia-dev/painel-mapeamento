@@ -2418,7 +2418,7 @@ function _marca(a){
   const mudancas=hist.filter(m=>_quando(m.em)>lim);
   if(_quando(a.criada_em)>lim) return {tipo:'nova',mudancas};
   if(mudancas.length) return {tipo:'alterada',mudancas};
-  if(_quando(a.atualizada_em)>lim) return {tipo:'mexida',mudancas};
+  if(_quando(a.atualizada_em)>lim) return {tipo:'mexida',mudancas,em:a.atualizada_em};
   return null;
 }
 function _marcaHtml(k){
@@ -2426,7 +2426,7 @@ function _marcaHtml(k){
   const [rot,cor]=_MARCAS[k.tipo];
   const det=k.mudancas.map(m=>`<div style="margin-top:6px"><strong>${esc(_dataHora(m.em)||'')}${m.consultor?' · houve edição do consultor':''}</strong>${m.campos.map(c=>
     `<div>${esc(c[0])}: <s style="opacity:.6">${esc(c[1]||'(vazio)')}</s> → <span style="background:${cor}40;border-radius:3px;padding:0 3px">${esc(c[2]||'(vazio)')}</span></div>`).join('')}</div>`).join('');
-  const aviso=k.tipo==='mexida'?'<div style="opacity:.75;margin-top:4px">Sem registro do que mudou. Pode ter sido só uma aprovação.</div>':'';
+  const aviso=k.tipo==='mexida'?`<div style="opacity:.75;margin-top:4px">${k.em&&_dataHora(k.em)?'Mexida em '+esc(_dataHora(k.em))+'. ':''}O painel ainda não guardava o antes/depois nessa data, então não dá para mostrar o que mudou (pode ter sido só uma aprovação). Para ver o conteúdo anterior, use a aba "Versões &amp; Parecer" do relatório exportado no mapeia.</div>`:'';
   return `<div style="border-left:4px solid ${cor};background:${cor}22;border-radius:6px;padding:8px 10px;margin:6px 0;font-size:12px;color:var(--text)"><strong style="color:var(--white)">${rot}</strong>${aviso}${det}</div>`;
 }
 function _carregarExcelJS(){
