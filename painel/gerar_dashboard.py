@@ -264,6 +264,7 @@ def processar(rel, usr, empresa):
                 'parecer': _txt(r.get('Parecer do consultor', '')),
                 'atualizada_em': _txt(r.get('Atualizada em', '')),
                 'id': _txt(r.get('ID', '')),
+                'historico': _txt(r.get('Histórico', '')),
             })
 
     # Pendentes = total cadastrados - cadastrados que enviaram (garante consistência nos cartões)
@@ -2377,7 +2378,7 @@ function exportarEnviaram(){
 const _XL_COLS=[['#',5],['Empresa',24],['Setor',22],['Funcionário',24],['Cargo',22],['Nome',36],['Detalhamento',60],
   ['Periodicidade',14],['Como realiza',14],['Tempo',10],['Horário fixo',12],['Pontos críticos',40],['Sugestões de melhoria',40],
   ['Status',18],['Decisão gestor',16],['Decisão consultor',18],['Edições do consultor',18],['Parecer do consultor',50],
-  ['Criada em',20],['Atualizada em',20]];
+  ['Criada em',20],['Atualizada em',20],['Após o prazo',24],['O que mudou',60]];
 function _xlData(v){
   if(v===null||v===undefined||v==='') return '';
   const s=String(v);
@@ -2396,7 +2397,37 @@ function _xlLinha(a,i,extra){
   return [i+1,a.empresa||'GRUPO_NOME_PH',a.setor||extra.setor||'',a.funcionario||extra.nome||'',a.cargo||extra.cargo||'',
     a.nome||'',a.detalhamento||'',a.periodicidade||'',a.como_realiza||'',a.tempo||'',_xlSN(a.horario_fixo),
     a.pontos_criticos||'',a.sugestoes||'',st,dg,a.decisao_consultor||'—',ed,a.parecer||'',
-    _xlData(a.criada_em),_xlData(a.atualizada_em||a.criada_em)];
+    _xlData(a.criada_em),_xlData(a.atualizada_em||a.criada_em),...(()=>{const k=_marca(a);
+      return k?[_MARCAS[k.tipo][0],k.mudancas.map(m=>m.campos.map(c=>c[0]+': "'+c[1]+'" → "'+c[2]+'"').join('\\n')).join('\\n').slice(0,32000)]:['',''];})()];
+}
+// ── Marcas: o que foi incluido ou alterado depois do prazo de envio ──
+const _MARCAS={nova:['Incluída após o prazo','#2563eb','FFDBEAFE'],
+  alterada:['Alterada após o prazo','#ea580c','FFFFEDD5'],
+  mexida:['Atualizada após o prazo','#a16207','FFFEF9C3']};
+function _quando(v){
+  let s=String(v||'').trim(); if(!s) return NaN;
+  const br=s.match(/^(\\d{2})\\/(\\d{2})\\/(\\d{4}),?\\s*(\\d{2}:\\d{2}(:\\d{2})?)?/);
+  if(br) s=br[3]+'-'+br[2]+'-'+br[1]+'T'+(br[4]||'00:00');
+  return new Date(s.replace(' ','T')).getTime();
+}
+// null = dentro do prazo. 'mexida' = a data mudou, mas nao ha registro de QUAL campo (pode ser so aprovacao)
+function _marca(a){
+  const iso=_prazoISO(); if(!iso) return null;
+  const lim=new Date(iso+'-03:00').getTime(); if(isNaN(lim)) return null;
+  let hist=[]; try{ hist=JSON.parse(a.historico||'[]'); }catch(e){}
+  const mudancas=hist.filter(m=>_quando(m.em)>lim);
+  if(_quando(a.criada_em)>lim) return {tipo:'nova',mudancas};
+  if(mudancas.length) return {tipo:'alterada',mudancas};
+  if(_quando(a.atualizada_em)>lim) return {tipo:'mexida',mudancas};
+  return null;
+}
+function _marcaHtml(k){
+  if(!k) return '';
+  const [rot,cor]=_MARCAS[k.tipo];
+  const det=k.mudancas.map(m=>`<div style="margin-top:6px"><strong>${esc(_dataHora(m.em)||'')}${m.consultor?' · houve edição do consultor':''}</strong>${m.campos.map(c=>
+    `<div>${esc(c[0])}: <s style="opacity:.6">${esc(c[1]||'(vazio)')}</s> → <span style="background:${cor}40;border-radius:3px;padding:0 3px">${esc(c[2]||'(vazio)')}</span></div>`).join('')}</div>`).join('');
+  const aviso=k.tipo==='mexida'?'<div style="opacity:.75;margin-top:4px">Sem registro do que mudou. Pode ter sido só uma aprovação.</div>':'';
+  return `<div style="border-left:4px solid ${cor};background:${cor}22;border-radius:6px;padding:8px 10px;margin:6px 0;font-size:12px;color:var(--text)"><strong style="color:var(--white)">${rot}</strong>${aviso}${det}</div>`;
 }
 function _carregarExcelJS(){
   if(window.ExcelJS) return Promise.resolve(window.ExcelJS);
@@ -2489,6 +2520,8 @@ function _exportarModelo(atividades,base,btn,opt){
         c.alignment=dir?{vertical:'middle',horizontal:'right'}:{vertical:'middle',wrapText:true};
         if(n%2===1) c.fill=solido(ZEBRA);
         if(col===15) c.font={size:10,bold:true,color:{argb:corDec(c.value)}};
+        const mk=Object.values(_MARCAS).find(m=>m[0]===row.getCell(21).value);
+        if(mk) c.fill=solido(mk[2]);
       });
     });
     ws.autoFilter={from:{row:1,column:1},to:{row:Math.max(lin.length+1,1),column:_XL_COLS.length}};
@@ -2971,12 +3004,14 @@ function verAtividades(nome){
   const min=lista.reduce((t,a)=>{const m=String(a.tempo||'').match(/^(\d+):(\d+)/);return t+(m?(+m[1])*60+(+m[2]):0);},0);
   const fmtT=m=>`${Math.floor(m/60)}h${String(m%60).padStart(2,'0')}`;
   document.getElementById('va-nome').textContent=nome;
-  document.getElementById('va-sub').textContent=[pessoa.cargo,pessoa.setor,`${lista.length} atividade${lista.length===1?'':'s'}`,min?`${fmtT(min)} mapeadas`:''].filter(Boolean).join(' · ');
+  document.getElementById('va-sub').textContent=[pessoa.cargo,pessoa.setor,`${lista.length} atividade${lista.length===1?'':'s'}`,min?`${fmtT(min)} mapeadas`:'',
+    ...Object.keys(_MARCAS).map(t=>{const q=lista.filter(a=>(_marca(a)||{}).tipo===t).length; return q?`${q} ${_MARCAS[t][0].toLowerCase()}`:'';})].filter(Boolean).join(' · ');
   const campo=(r,v)=>v&&String(v).trim()?`<div class="va-campo"><span>${r}</span>${esc(v)}</div>`:'';
   document.getElementById('va-lista').innerHTML=lista.length?lista.map((a,i)=>{return `<div class="va-item">
       <div class="va-topo"><strong>${i+1}. ${esc(a.nome)}</strong>${status_badge(a.status||'')}</div>
       <div class="va-dec"><span>Gestor</span>${_badgeDec(_tipoDecisao(a.decisao_gestor))}<span>Consultor</span>${_badgeDec(_tipoDecisao(a.decisao_consultor))}</div>
       ${a.id?`<div class="va-aprova" data-id="${esc(a.id)}"></div>`:''}
+      ${_marcaHtml(_marca(a))}
       <div class="va-meta">${[a.periodicidade,a.como_realiza,a.tempo?('⏱ '+a.tempo):'',_dataHora(a.criada_em)?('enviada em '+_dataHora(a.criada_em)):''].filter(Boolean).map(esc).join(' · ')}</div>
       ${a.detalhamento?`<div class="va-det">${esc(a.detalhamento)}</div>`:''}
       ${campo('Pontos críticos',a.pontos_criticos)}${campo('Sugestões de melhoria',a.sugestoes)}
@@ -3031,10 +3066,15 @@ function _resumoDec(cont,total){
   const t=cont.reprovada?'reprovada':(ap?'misto':'aguardando');
   return {html:_badgeDec(t,ap+'/'+total+' aprovadas',det),txt:det};
 }
+function _avisoPrazo(nome){
+  const n=_normJS(nome), q={};
+  (EMP('sergipe').atividades||[]).forEach(a=>{ if(_normJS(a.funcionario)!==n) return; const k=_marca(a); if(k) q[k.tipo]=(q[k.tipo]||0)+1; });
+  return Object.keys(q).map(t=>`<div style="font-size:10px;font-weight:700;color:${_MARCAS[t][1]};white-space:nowrap">● ${q[t]} ${_MARCAS[t][0].toLowerCase()}</div>`).join('');
+}
 function _vgRow(p){
   if(p.pendente) return `<tr style="background:rgba(245,158,11,.07)"><td><span style="color:#f59e0b;font-weight:700">⚠ ${p.nome}</span></td><td style="font-size:12px;color:#f59e0b">${p.cargo}</td><td>${setor(p.setor)}</td><td><span style="font-size:11px;font-weight:600;color:${p.cor}">${esc(p.empresa||p.filial)}</span></td><td><span style="font-size:11px;color:#f59e0b;font-weight:600">Pendente</span></td><td></td><td></td><td></td></tr>`;
   const d=_decisoesPessoa(p.nome);
-  return `<tr><td><strong>${p.nome}</strong></td><td style="font-size:12px;color:var(--subtle)">${p.cargo}</td><td>${setor(p.setor)}</td><td><span style="font-size:11px;font-weight:600;color:${p.cor}">${esc(p.empresa||p.filial)}</span></td><td><span class="count-pill">${p.atividades}</span></td><td>${_resumoDec(d.gestor,d.total).html}</td><td>${_resumoDec(d.consultor,d.total).html}</td><td style="text-align:right"><button type="button" class="btn-ver" data-func="${esc(p.nome)}">Ver atividades</button></td></tr>`;
+  return `<tr><td><strong>${p.nome}</strong></td><td style="font-size:12px;color:var(--subtle)">${p.cargo}</td><td>${setor(p.setor)}</td><td><span style="font-size:11px;font-weight:600;color:${p.cor}">${esc(p.empresa||p.filial)}</span></td><td><span class="count-pill">${p.atividades}</span>${_avisoPrazo(p.nome)}</td><td>${_resumoDec(d.gestor,d.total).html}</td><td>${_resumoDec(d.consultor,d.total).html}</td><td style="text-align:right"><button type="button" class="btn-ver" data-func="${esc(p.nome)}">Ver atividades</button></td></tr>`;
 }
 window._vgFiltro='todos';
 window._vgOrdem='setor'; window._vgDesc=false;

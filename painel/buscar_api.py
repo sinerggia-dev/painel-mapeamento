@@ -114,6 +114,46 @@ def _padronizar(a):
     return out
 
 
+# campos que o funcionario preenche: so mudanca neles conta como alteracao (status/aprovacao nao)
+CAMPOS_HIST = ['Nome', 'Detalhamento', 'Periodicidade', 'Como realiza', 'Tempo', 'Horário fixo',
+               'Pontos críticos', 'Sugestões de melhoria']
+
+
+def _historico(arquivo, atv, agora=None):
+    """Compara cada atividade com a ultima versao guardada e anota o antes/depois.
+    <arquivo> vem da area privada do Storage; sem ele (falha no download) nao mexe em nada,
+    para nao apagar o historico. Poe em cada atividade a chave "Histórico" (JSON)."""
+    if not arquivo.exists():
+        print("::warning::historico de alteracoes indisponivel nesta rodada")
+        return
+    h = json.loads(arquivo.read_text(encoding="utf-8") or "{}")
+    agora = agora or datetime.now().astimezone().isoformat(timespec="seconds")
+    itens = h.setdefault("atividades", {})
+    h.setdefault("desde", agora)
+    for a in atv:
+        if not a.get("_id"):
+            continue
+        atual = {c: str(a.get(c, "") if a.get(c) is not None else "") for c in CAMPOS_HIST}
+        edicoes = str(a.get("Edições do consultor", "") or "0")
+        item = itens.get(a["_id"])
+        if item:
+            dif = [[c, item["v"].get(c, ""), atual[c]] for c in CAMPOS_HIST if item["v"].get(c, "") != atual[c]]
+            if dif:
+                muda = {"em": str(a.get("Atualizada em") or agora), "campos": dif}
+                if edicoes != item.get("ed", "0"):
+                    muda["consultor"] = True
+                item["m"] = (item.get("m", []) + [muda])[-10:]
+        else:
+            item = itens[a["_id"]] = {}
+        item["v"], item["ed"] = atual, edicoes
+        if item.get("m"):   # limite de uma celula do Excel: 32767 letras
+            curto = [{**m, "campos": [[c, x[:600], y[:600]] for c, x, y in m["campos"]]} for m in item["m"]]
+            while len(json.dumps(curto, ensure_ascii=False)) > 32000:
+                curto = curto[1:]
+            a["Histórico"] = json.dumps(curto, ensure_ascii=False)
+    arquivo.write_text(json.dumps(h, ensure_ascii=False), encoding="utf-8")
+
+
 def _horas(t):
     try:
         h, m = str(t).split(":")[:2]
@@ -154,9 +194,9 @@ def _montar_grupo(trab, g, atv, usuarios, pasta=None):
          "logo_fundo": g.get("logo_fundo", "")},
         ensure_ascii=False), encoding="utf-8")
 
-    linhas = [COLS_REL + ["ID"]]   # ID no fim: so para os botoes de aprovar no painel
+    linhas = [COLS_REL + ["ID", "Histórico"]]   # no fim: botoes de aprovar e marcas de alteracao
     for i, a in enumerate(atv, 1):
-        linhas.append([i] + [a.get(c, "") if a.get(c) is not None else "" for c in COLS_REL[1:]] + [a.get("_id", "")])
+        linhas.append([i] + [a.get(c, "") if a.get(c) is not None else "" for c in COLS_REL[1:]] + [a.get("_id", ""), a.get("Histórico", "")])
     st = [str(a.get("Status", "")) for a in atv]
     resumo = [
         ["Relatório de Atividades", None],
@@ -248,6 +288,7 @@ def main():
     if brutas:
         print("::notice::Campos da API: " + ", ".join(sorted(brutas[0].keys())))
     atv = [_padronizar(a) for a in brutas]
+    _historico(trab / "historico.json", atv)
 
     # cadastrados (lista diaria do robo de usuarios, todas as empresas)
     usr = json.loads((RAIZ / "dados" / "usuarios.json").read_text(encoding="utf-8"))

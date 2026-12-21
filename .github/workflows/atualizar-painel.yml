@@ -122,6 +122,19 @@ jobs:
           elif [ -f dados/usuarios.json ]; then echo "::warning::lista privada ainda nao existe ($code); usando a do repositorio";
           else echo "::error::nao consegui baixar a lista de cadastrados ($code): $(head -c 200 usuarios.tmp)"; exit 1; fi
 
+      # historico de alteracoes (area privada, so admin). Falha no download = nao grava por cima.
+      - name: Buscar o historico de alteracoes
+        if: steps.quais.outputs.rodar != ''
+        env:
+          SUPABASE_URL: https://dcdbsiuveisxoypcblzd.supabase.co
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          mkdir -p trabalho
+          code=$(curl -s -o historico.tmp -w "%{http_code}" "$SUPABASE_URL/storage/v1/object/authenticated/paineis/_privado/historico.json"             -H "apikey: $SUPABASE_SERVICE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_KEY")
+          if [ "$code" = "200" ]; then mv historico.tmp trabalho/historico.json;
+          elif grep -qiE "not.?found" historico.tmp; then echo '{}' > trabalho/historico.json; echo "historico novo";
+          else echo "::warning::nao consegui baixar o historico ($code)"; fi
+
       - name: Buscar atividades na API
         if: steps.quais.outputs.rodar != ''
         env:
@@ -179,6 +192,10 @@ jobs:
           # setores, cargos e nomes de cada grupo, para o Admin montar os filtros (area so de admin)
           code=$(curl -s -o resp.txt -w "%{http_code}" -X POST "$SUPABASE_URL/storage/v1/object/paineis/_privado/opcoes.json"             -H "apikey: $SUPABASE_SERVICE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_KEY"             -H "x-upsert: true" -H "Content-Type: application/json" -H "Cache-Control: no-cache"             --data-binary @trabalho/opcoes.json)
           if [ "$code" -ge 300 ]; then echo "::warning::lista de opcoes dos filtros: $code $(head -c 200 resp.txt)"; fi
+          if [ -f trabalho/historico.json ]; then
+            code=$(curl -s -o resp.txt -w "%{http_code}" -X POST "$SUPABASE_URL/storage/v1/object/paineis/_privado/historico.json"               -H "apikey: $SUPABASE_SERVICE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_KEY"               -H "x-upsert: true" -H "Content-Type: application/json" -H "Cache-Control: no-cache"               --data-binary @trabalho/historico.json)
+            if [ "$code" -ge 300 ]; then echo "::error::historico de alteracoes nao foi gravado: $code $(head -c 200 resp.txt)"; falhou=1; fi
+          fi
           exit $falhou
 
       - uses: actions/cache/save@v4

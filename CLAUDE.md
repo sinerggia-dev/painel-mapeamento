@@ -78,6 +78,10 @@ no Supabase. Não commitar `dados/`, xlsx, html gerados, nem nada com nomes de p
   `atividades_ref` (o robô grava id/setor/cargo/funcionário de cada atividade a cada rodada).
   O painel fala com o portal por `parent.aprovacaoDoPainel()`, `parent.decidirAtividades()` e
   `parent.desfazerDecisao()`; fora do portal a coluna fica escondida.
+- **Marcas "após o prazo"**: o robô guarda a última versão de cada atividade em
+  `paineis/_privado/historico.json` e anota antes/depois dos campos do funcionário (`_historico`
+  em `buscar_api.py`; status/aprovação não contam). O painel marca Incluída / Alterada (com o que
+  mudou) / Atualizada (só pela data, sem registro do campo) comparando com o prazo (`_marca`).
 - **API do mapeia**: `https://ruwfvtgacnimpebelxfd.supabase.co/functions/v1/api-relatorio`,
   Bearer `MAPEIA_API_KEY`, **1 consulta de atividades a cada 5 min** (429 → o robô espera e
   repete). Não tem cadastro de usuários (por isso o robô Playwright).
