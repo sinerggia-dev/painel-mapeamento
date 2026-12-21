@@ -2765,13 +2765,16 @@ function _aprCelula(a){
       +(P.pode?`<div class="dec-acoes"><button class="dec-btn dec-ok" type="button" onclick="decidir('${esc(a.id)}','aprovada')">✔ Aprovar novamente</button><button class="dec-btn dec-no" type="button" onclick="decidir('${esc(a.id)}','reprovada')">✖ Reprovar</button></div>`
         :'<span class="status-badge status-aguardando">Aguardando nova aprovação</span>');
   }
-  if(!a.gestor_pend && !d) return '<span style="color:var(--muted);font-size:11px">decidido no mapeia</span>';
+  // mexida apos o prazo: mesmo ja decidida, o aprovador pode aprovar/reprovar de novo
+  const posPrazo=(()=>{ const at=_atvPorId(a.id); return !!(at&&_marca(at)); })();
+  const deNovo=P.pode&&posPrazo?`<div class="dec-acoes" style="margin-top:6px"><button class="dec-btn dec-ok" type="button" onclick="decidir('${esc(a.id)}','aprovada')">✔ Aprovar novamente</button><button class="dec-btn dec-no" type="button" onclick="decidir('${esc(a.id)}','reprovada')">✖ Reprovar</button></div>`:'';
+  if(!a.gestor_pend && !d) return '<span style="color:var(--muted);font-size:11px">decidido no mapeia</span>'+deNovo;
   if(d){
     const ok=d.decisao==='aprovada';
     const quando=_dataHora(d.decidido_em)||'';
     return `<span class="status-badge" style="${ok?'background:rgba(16,185,129,.15);color:#34d399;border:1px solid rgba(16,185,129,.3)':'background:rgba(239,68,68,.15);color:#f87171;border:1px solid rgba(239,68,68,.3)'}">${ok?'Aprovada':'Reprovada'} no painel</span>
       <div class="dec-info">${esc(d.usuario_nome)} · ${esc(quando)}${d.motivo?'<br>Motivo: '+esc(d.motivo):''}</div>
-      ${P.pode?`<button class="dec-link" type="button" onclick="desfazerDecisao('${esc(a.id)}')">desfazer</button>`:''}`;
+      ${P.pode?`<button class="dec-link" type="button" onclick="desfazerDecisao('${esc(a.id)}')">desfazer</button>`:''}${deNovo}`;
   }
   if(!P.pode) return '<span class="status-badge status-aguardando">Aguardando gestor</span>';
   return `<div class="dec-acoes"><button class="dec-btn dec-ok" type="button" onclick="decidir('${esc(a.id)}','aprovada')">✔ Aprovar</button><button class="dec-btn dec-no" type="button" onclick="decidir('${esc(a.id)}','reprovada')">✖ Reprovar</button></div>`;
@@ -2809,7 +2812,8 @@ function _vaAtualizarDec(){
   const porId={}; raw.forEach(a=>{ if(a.id) porId[a.id]=a; });
   caixas.forEach(c=>{
     const a=porId[c.dataset.id];
-    const mostra=P.ativo && a && (a.gestor_pend || P.decisoes[a.id] || _reaprovar(a,P.decisoes[a.id]));
+    const at=a&&_atvPorId(a.id);
+    const mostra=P.ativo && a && (a.gestor_pend || P.decisoes[a.id] || _reaprovar(a,P.decisoes[a.id]) || (P.pode&&at&&_marca(at)));
     c.innerHTML=mostra?'<span class="va-aprova-rot">No painel</span>'+_aprCelula(a):'';
     c.style.display=mostra?'':'none';
   });
