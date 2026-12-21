@@ -833,6 +833,8 @@ HTML = """<!DOCTYPE html>
   .va-dec span:not(.dec-badge){margin-left:2px}
   .va-dec .dec-badge{text-transform:none;letter-spacing:0}
   .va-aprova{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(124,58,237,.08);border:1px solid rgba(124,58,237,.25)}
+  .dec-alerta{flex-basis:100%;font-size:11px;line-height:1.45;color:var(--text);background:rgba(234,88,12,.12);border-left:3px solid #ea580c;border-radius:6px;padding:6px 8px;margin-bottom:6px}
+  .dec-alerta strong{color:#fb923c}
   .va-aprova-rot{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
   .va-aprova .dec-info{flex-basis:100%}
   .status-badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:3px 9px;border-radius:20px}
@@ -2393,6 +2395,10 @@ function _xlLinha(a,i,extra){
   // decisao tomada no painel (o mapeia continua pendente): marcada como "(painel)"
   const dp=a.id&&window._decPainel&&window._decPainel.decisoes[a.id];
   if(dp) dg=(dp.decisao==='aprovada'?'Aprovada (painel)':'Reprovada (painel)')+(dp.motivo?' – '+dp.motivo:'');
+  if(a.id&&window._decPainel&&window._decPainel.ativo){
+    const ap=(((DATA.aprovacoes||{}).sergipe||{}).itens||[]).find(x=>x.id===a.id);
+    if(ap&&_reaprovar(ap,dp)) dg+=(dg?' – ':'')+'alterada depois: aprovar de novo';
+  }
   const ed=(a.edicoes===''||a.edicoes===null||a.edicoes===undefined)?0:(isNaN(Number(a.edicoes))?a.edicoes:Number(a.edicoes));
   return [i+1,a.empresa||'GRUPO_NOME_PH',a.setor||extra.setor||'',a.funcionario||extra.nome||'',a.cargo||extra.cargo||'',
     a.nome||'',a.detalhamento||'',a.periodicidade||'',a.como_realiza||'',a.tempo||'',_xlSN(a.horario_fixo),
@@ -2721,9 +2727,37 @@ function aprToggle(emp){
 }
 // ── aprovacao do gestor pelo painel (temporaria: grava no portal, nao no mapeia) ──
 window._decPainel={pode:false,decisoes:{},ativo:false};
+// ── alterada DEPOIS da decisao: volta a pedir aprovacao (usa o historico de alteracoes do robo) ──
+function _atvPorId(id){
+  if(!window._atvIdx){ window._atvIdx={}; ((DATA.sergipe&&DATA.sergipe.atividades)||[]).forEach(x=>{ if(x.id) window._atvIdx[x.id]=x; }); }
+  return window._atvIdx[id];
+}
+function _ultimaMud(at){
+  let h=[]; try{ h=JSON.parse(at.historico||'[]'); }catch(e){}
+  let m=null; h.forEach(x=>{ const t=_quando(x.em); if(!isNaN(t)&&(!m||t>m.t)) m={t,em:x.em,campos:x.campos||[]}; });
+  return m;
+}
+// null = nada a refazer. Decisao do painel: mudou depois dela. Decisao do mapeia: o ultimo
+// movimento da atividade foi a alteracao do conteudo (a aprovacao, se houve, foi antes).
+function _reaprovar(a,d){
+  if(!a||!a.id) return null;
+  const at=_atvPorId(a.id); if(!at) return null;
+  const m=_ultimaMud(at); if(!m) return null;
+  if(d){ const td=new Date(d.decidido_em).getTime(); return (!isNaN(td)&&m.t>td)?m:null; }
+  if(!a.gestor_pend){ const tu=_quando(at.atualizada_em); return (isNaN(tu)||m.t>=tu)?m:null; }
+  return null;
+}
 function _aprCelula(a){
   const d=window._decPainel.decisoes[a.id], P=window._decPainel;
   if(!a.id || !P.ativo) return '<span style="color:var(--muted);font-size:11px">—</span>';
+  const re=_reaprovar(a,d);
+  if(re){
+    const ant=d?`${d.decisao==='aprovada'?'Aprovada':'Reprovada'} no painel por ${d.usuario_nome||'—'}`:'Decidida no mapeia';
+    const oque=[...new Set(re.campos.map(c=>c[0]))].join(', ');
+    return `<div class="dec-alerta"><strong>⚠ Alterada depois da decisão</strong><div>${esc(ant)} · mudou em ${esc(_dataHora(re.em)||'')}${oque?'<br>O que mudou: '+esc(oque):''}</div></div>`
+      +(P.pode?`<div class="dec-acoes"><button class="dec-btn dec-ok" type="button" onclick="decidir('${esc(a.id)}','aprovada')">✔ Aprovar novamente</button><button class="dec-btn dec-no" type="button" onclick="decidir('${esc(a.id)}','reprovada')">✖ Reprovar</button></div>`
+        :'<span class="status-badge status-aguardando">Aguardando nova aprovação</span>');
+  }
   if(!a.gestor_pend && !d) return '<span style="color:var(--muted);font-size:11px">decidido no mapeia</span>';
   if(d){
     const ok=d.decisao==='aprovada';
@@ -2739,7 +2773,7 @@ function _aprListaAtual(){
   // em ordem de pessoa: o aprovador le as atividades de cada colaborador em sequencia
   let itens=_filtrarAprovacoes().slice().sort((a,b)=>String(a.funcionario||'').localeCompare(String(b.funcionario||''),'pt'));
   const so=document.getElementById('dec-so-pend');
-  if(so && so.checked) itens=itens.filter(a=>a.gestor_pend && !window._decPainel.decisoes[a.id]);
+  if(so && so.checked) itens=itens.filter(a=>(a.gestor_pend && !window._decPainel.decisoes[a.id]) || _reaprovar(a,window._decPainel.decisoes[a.id]));
   return itens;
 }
 function renderAprovacoes(){
@@ -2753,7 +2787,8 @@ function renderAprovacoes(){
   const pend=todas.filter(a=>a.gestor_pend && !P.decisoes[a.id]).length;
   const aprov=todas.filter(a=>(P.decisoes[a.id]||{}).decisao==='aprovada').length;
   const repr=todas.filter(a=>(P.decisoes[a.id]||{}).decisao==='reprovada').length;
-  document.getElementById('dec-resumo').textContent=`Aguardando o gestor: ${pend} · aprovadas no painel: ${aprov} · reprovadas no painel: ${repr}`;
+  const novo=todas.filter(a=>_reaprovar(a,P.decisoes[a.id])).length;
+  document.getElementById('dec-resumo').textContent=`Aguardando o gestor: ${pend} · aprovadas no painel: ${aprov} · reprovadas no painel: ${repr}`+(novo?` · ⚠ alteradas depois da decisão: ${novo}`:'');
   const lote=document.getElementById('dec-lote');
   const alvo=itens.filter(a=>a.gestor_pend && a.id && !P.decisoes[a.id]);
   lote.style.display=P.pode && alvo.length>1 ? '' : 'none';
@@ -2767,7 +2802,7 @@ function _vaAtualizarDec(){
   const porId={}; raw.forEach(a=>{ if(a.id) porId[a.id]=a; });
   caixas.forEach(c=>{
     const a=porId[c.dataset.id];
-    const mostra=P.ativo && a && (a.gestor_pend || P.decisoes[a.id]);
+    const mostra=P.ativo && a && (a.gestor_pend || P.decisoes[a.id] || _reaprovar(a,P.decisoes[a.id]));
     c.innerHTML=mostra?'<span class="va-aprova-rot">No painel</span>'+_aprCelula(a):'';
     c.style.display=mostra?'':'none';
   });

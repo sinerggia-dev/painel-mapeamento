@@ -78,6 +78,8 @@ no Supabase. Não commitar `dados/`, xlsx, html gerados, nem nada com nomes de p
   `atividades_ref` (o robô grava id/setor/cargo/funcionário de cada atividade a cada rodada).
   O painel fala com o portal por `parent.aprovacaoDoPainel()`, `parent.decidirAtividades()` e
   `parent.desfazerDecisao()`; fora do portal a coluna fica escondida.
+  Atividade alterada DEPOIS da decisão (painel ou mapeia, pelo histórico do robô) volta a pedir
+  decisão: aviso "⚠ Alterada depois da decisão" + "Aprovar novamente" (`_reaprovar` no gerador).
 - **Marcas "após o prazo"**: o robô guarda a última versão de cada atividade em
   `paineis/_privado/historico.json` e anota antes/depois dos campos do funcionário (`_historico`
   em `buscar_api.py`; status/aprovação não contam). O painel marca Incluída / Alterada (com o que
