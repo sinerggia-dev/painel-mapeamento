@@ -2742,8 +2742,15 @@ function _ultimaMud(at){
 function _reaprovar(a,d){
   if(!a||!a.id) return null;
   const at=_atvPorId(a.id); if(!at) return null;
-  const m=_ultimaMud(at); if(!m) return null;
-  if(d){ const td=new Date(d.decidido_em).getTime(); return (!isNaN(td)&&m.t>td)?m:null; }
+  const m=_ultimaMud(at);
+  if(d){
+    // a decisao do painel nao mexe no mapeia: qualquer atualizacao la depois dela = alteracao
+    const td=new Date(d.decidido_em).getTime(), tu=_quando(at.atualizada_em);
+    if(isNaN(td)) return null;
+    if(m&&m.t>td) return m;
+    return (!isNaN(tu)&&tu>td)?{t:tu,em:at.atualizada_em,campos:[]}:null;
+  }
+  if(!m) return null;
   if(!a.gestor_pend){ const tu=_quando(at.atualizada_em); return (isNaN(tu)||m.t>=tu)?m:null; }
   return null;
 }
@@ -2754,14 +2761,14 @@ function _aprCelula(a){
   if(re){
     const ant=d?`${d.decisao==='aprovada'?'Aprovada':'Reprovada'} no painel por ${d.usuario_nome||'—'}`:'Decidida no mapeia';
     const oque=[...new Set(re.campos.map(c=>c[0]))].join(', ');
-    return `<div class="dec-alerta"><strong>⚠ Alterada depois da decisão</strong><div>${esc(ant)} · mudou em ${esc(_dataHora(re.em)||'')}${oque?'<br>O que mudou: '+esc(oque):''}</div></div>`
+    return `<div class="dec-alerta"><strong>⚠ Alterada depois da decisão</strong><div>${esc(ant)}${d?' em '+esc(_dataHora(d.decidido_em)||''):''} · mudou em ${esc(_dataHora(re.em)||'')}<br>${oque?'O que mudou: '+esc(oque):'O mapeia não informa qual campo mudou: confira o texto da atividade.'}</div></div>`
       +(P.pode?`<div class="dec-acoes"><button class="dec-btn dec-ok" type="button" onclick="decidir('${esc(a.id)}','aprovada')">✔ Aprovar novamente</button><button class="dec-btn dec-no" type="button" onclick="decidir('${esc(a.id)}','reprovada')">✖ Reprovar</button></div>`
         :'<span class="status-badge status-aguardando">Aguardando nova aprovação</span>');
   }
   if(!a.gestor_pend && !d) return '<span style="color:var(--muted);font-size:11px">decidido no mapeia</span>';
   if(d){
     const ok=d.decisao==='aprovada';
-    const quando=(d.decidido_em||'').slice(0,16).replace('T',' ').split(' ').map((x,i)=>i?x:x.split('-').reverse().join('/')).join(' ');
+    const quando=_dataHora(d.decidido_em)||'';
     return `<span class="status-badge" style="${ok?'background:rgba(16,185,129,.15);color:#34d399;border:1px solid rgba(16,185,129,.3)':'background:rgba(239,68,68,.15);color:#f87171;border:1px solid rgba(239,68,68,.3)'}">${ok?'Aprovada':'Reprovada'} no painel</span>
       <div class="dec-info">${esc(d.usuario_nome)} · ${esc(quando)}${d.motivo?'<br>Motivo: '+esc(d.motivo):''}</div>
       ${P.pode?`<button class="dec-link" type="button" onclick="desfazerDecisao('${esc(a.id)}')">desfazer</button>`:''}`;
@@ -3017,6 +3024,12 @@ function startDonutLoop(){
 }
 function setHtml(id, rows){document.getElementById(id).innerHTML=rows.join('');}
 function _dataHora(raw){
+  const sz=String(raw||'').trim();
+  if(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}.*(Z|[+-]\\d{2}:?\\d{2})$/.test(sz)){
+    const dz=new Date(sz);
+    if(!isNaN(dz)){ const f=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(dz).reduce((o,x)=>(o[x.type]=x.value,o),{});
+      return f.day+'/'+f.month+'/'+f.year+' às '+f.hour+':'+f.minute; }
+  }
   const iso=_parseDataISO(raw), h=_extrairHorario(raw);
   if(!iso) return h?h.texto:'';
   const [y,m,d]=iso.split('-');
